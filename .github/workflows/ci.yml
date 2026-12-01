@@ -34,8 +34,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # Not MACOSX_DEPLOYMENT_TARGET: build-lib.sh sets that for the library, and
+      # in the job environment it would lower Go's own links below Go's minimum.
       - name: Pinned versions
-        run: grep -E '^[A-Z_]+=' build.env >> "$GITHUB_ENV"
+        run: grep -E '^[A-Z_]+=' build.env | grep -v '^MACOSX_DEPLOYMENT_TARGET=' >> "$GITHUB_ENV"
       - name: Rust
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal -c llvm-tools ${{ matrix.plat == 'windows_amd64' && '-t x86_64-pc-windows-gnu' || '' }}
       # cgo, and tract's assembly kernels, build with MinGW gcc on Windows.

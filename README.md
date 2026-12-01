@@ -1,5 +1,9 @@
 # tract-go
 
+[![Go Reference](https://pkg.go.dev/badge/go.riptides.io/tract.svg)](https://pkg.go.dev/go.riptides.io/tract)
+[![CI](https://github.com/riptideslabs/tract-go/actions/workflows/ci.yml/badge.svg)](https://github.com/riptideslabs/tract-go/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/riptideslabs/tract-go)](https://github.com/riptideslabs/tract-go/releases/latest)
+
 Go bindings for [tract](https://github.com/sonos/tract), Sonos' self-contained
 neural network inference engine: run ONNX and NNEF models in-process, on the
 CPU, from Go.

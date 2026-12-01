@@ -1,0 +1,36 @@
+name: New tract release
+
+# Opens an issue when sonos/tract publishes a release newer than the one
+# build.env pins. RELEASING.md says how to update.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compare with build.env
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pinned=$(sed -n 's/^TRACT_TAG=//p' build.env)
+          latest=$(gh release view -R sonos/tract --json tagName --jq .tagName)
+          echo "pinned $pinned, latest $latest"
+          newest=$(printf '%s\n%s\n' "${pinned#v}" "${latest#v}" | sort -V | tail -n 1)
+          [ "$newest" != "${pinned#v}" ] || exit 0
+          title="tract $latest is out"
+          if [ -n "$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[].number')" ]; then
+            echo "an issue is open already"
+            exit 0
+          fi
+          gh issue create --title "$title" --body "build.env pins tract $pinned; [$latest](https://github.com/sonos/tract/releases/tag/$latest) is the latest release. See RELEASING.md for updating."

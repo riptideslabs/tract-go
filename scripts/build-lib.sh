@@ -55,6 +55,9 @@ if [ "$have" != "$RUST_TOOLCHAIN" ]; then
 fi
 
 # rustc prints the native libraries only when it links, so make it link.
+# Warnings are off: they are tract's own (unused workspace dependencies in its
+# Cargo.toml, its build script probing for fp16 assembler support), nothing
+# this build can act on. Errors still fail it.
 touch "$src/api/ffi/src/lib.rs"
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -66,6 +69,7 @@ trap 'rm -f "$log"' EXIT
 		--config 'profile.release.codegen-units=1' \
 		--config 'profile.release.panic="abort"' \
 		--config 'profile.release.strip="debuginfo"' \
+		--config 'build.warnings="allow"' \
 		-- --print native-static-libs
 ) 2>&1 | tee "$log" >&2
 
