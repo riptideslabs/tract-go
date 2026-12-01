@@ -213,5 +213,7 @@ jobs:
         run: |
           . ./build.env
           gh release view "$VERSION" >/dev/null 2>&1 && exit 0
-          gh release create "$VERSION" assets/* --verify-tag --title "$VERSION" \
+          pre=()
+          case $VERSION in *-*) pre=(--prerelease) ;; esac
+          gh release create "$VERSION" assets/* --verify-tag "${pre[@]}" --title "$VERSION" \
             --notes "go.riptides.io/tract $VERSION, with tract $TRACT_TAG ($TRACT_COMMIT) built by Rust $RUST_TOOLCHAIN for linux/amd64, linux/arm64, darwin/arm64 and windows/amd64. The libraries are also inside the module; verify one with \`gh attestation verify libtract_<platform>.a --owner riptideslabs\`."
