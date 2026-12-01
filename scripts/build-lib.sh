@@ -56,8 +56,10 @@ fi
 
 # rustc prints the native libraries only when it links, so make it link.
 # Warnings are off: they are tract's own (unused workspace dependencies in its
-# Cargo.toml, its build script probing for fp16 assembler support), nothing
-# this build can act on. Errors still fail it.
+# Cargo.toml), nothing this build can act on. Errors still fail it. That
+# setting leaves build scripts' warnings, so the one tract-linalg prints on
+# arm64 Linux is dropped from the output: its first fp16 assembler probe
+# fails there and the next one, with an .arch pragma, is taken.
 touch "$src/api/ffi/src/lib.rs"
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
@@ -71,7 +73,7 @@ trap 'rm -f "$log"' EXIT
 		--config 'profile.release.strip="debuginfo"' \
 		--config 'build.warnings="allow"' \
 		-- --print native-static-libs
-) 2>&1 | tee "$log" >&2
+) 2>&1 | tee "$log" | { grep -v -E '^warning: tract-linalg@[^:]+: arm64/arm64fp16/dummy_fmla_no_pragma\.S' || true; } >&2
 
 native=$(sed -n 's/.*native-static-libs: //p' "$log" | tail -n 1 | sed 's/ -lSystem / /')
 linked=$(sed -n "s|^// #cgo LDFLAGS: .*libtract.a ||p" "$root/link_$plat.go")
