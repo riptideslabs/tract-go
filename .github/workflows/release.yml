@@ -44,7 +44,11 @@ jobs:
           - { os: ubuntu-22.04, plat: linux_amd64 }
           - { os: ubuntu-22.04-arm, plat: linux_arm64 }
           - { os: macos-15, plat: darwin_arm64 }
+          - { os: windows-2022, plat: windows_amd64 }
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 60
     permissions:
       contents: read
@@ -57,7 +61,13 @@ jobs:
       - name: Pinned versions
         run: grep -E '^[A-Z_]+=' build.env >> "$GITHUB_ENV"
       - name: Rust
-        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal -c llvm-tools
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal -c llvm-tools ${{ matrix.plat == 'windows_amd64' && '-t x86_64-pc-windows-gnu' || '' }}
+      # cgo, and tract's assembly kernels, build with MinGW gcc on Windows.
+      - name: MinGW gcc
+        if: runner.os == 'Windows'
+        run: |
+          echo 'C:\mingw64\bin' >> "$GITHUB_PATH"
+          /c/mingw64/bin/gcc --version | head -n 1
       # No cache: release libraries build from a clean tree.
       - name: Build libtract.a
         run: scripts/build-lib.sh
@@ -122,8 +132,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-15]
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-15, windows-2022]
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
         with:
@@ -143,13 +156,18 @@ jobs:
         with:
           go-version: stable
           cache: false
-      - name: No Rust needed
+      - name: MinGW gcc
+        if: runner.os == 'Windows'
+        run: echo 'C:\mingw64\bin' >> "$GITHUB_PATH"
+      # With Rust off the PATH: the module must build with Go alone.
+      - name: Tests, and a consumer module getting it through a GOPROXY
+        env:
+          COMMIT: ${{ needs.assemble.outputs.commit }}
         run: |
-          for t in cargo rustc rustup; do command -v "$t" >/dev/null && sudo mv "$(command -v "$t")" "$(command -v "$t").hidden" || true; done
+          PATH=$(printf %s "$PATH" | tr ':' '\n' | grep -v -i -E 'cargo|rustup' | paste -sd: -)
           ! command -v cargo
-      - run: go test -race -count=1 ./...
-      - name: A consumer module gets it through a GOPROXY, plain and vendored
-        run: scripts/check-module.sh "$VERSION" "${{ needs.assemble.outputs.commit }}"
+          go test -race -count=1 ./...
+          scripts/check-module.sh "$VERSION" "$COMMIT"
 
   publish:
     needs: [assemble, test]
@@ -196,4 +214,4 @@ jobs:
           . ./build.env
           gh release view "$VERSION" >/dev/null 2>&1 && exit 0
           gh release create "$VERSION" assets/* --verify-tag --title "$VERSION" \
-            --notes "go.riptides.io/tract $VERSION, with tract $TRACT_TAG ($TRACT_COMMIT) built by Rust $RUST_TOOLCHAIN for linux/amd64, linux/arm64 and darwin/arm64. The libraries are also inside the module; verify one with \`gh attestation verify libtract_<platform>.a --owner riptideslabs\`."
+            --notes "go.riptides.io/tract $VERSION, with tract $TRACT_TAG ($TRACT_COMMIT) built by Rust $RUST_TOOLCHAIN for linux/amd64, linux/arm64, darwin/arm64 and windows/amd64. The libraries are also inside the module; verify one with \`gh attestation verify libtract_<platform>.a --owner riptideslabs\`."

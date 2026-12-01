@@ -3,8 +3,9 @@
 // engine written in Rust.
 //
 // The tract C API is linked statically from the prebuilt libraries this
-// module ships for linux/amd64, linux/arm64 and darwin/arm64, so a program
-// using it needs no shared library at run time and no Rust toolchain to build.
+// module ships for linux/amd64, linux/arm64, darwin/arm64 and windows/amd64
+// (built for MinGW, which cgo uses there), so a program using it needs no
+// shared library at run time and no Rust toolchain to build.
 // Other platforms, and builds with cgo disabled, compile against a stub whose
 // every call returns [ErrUnsupported].
 //

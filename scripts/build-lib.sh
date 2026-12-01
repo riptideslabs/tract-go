@@ -3,6 +3,7 @@
 # pinned in build.env. CI and the release run it on each platform.
 #
 #   scripts/build-lib.sh            build for the host
+#   PLAT=windows_amd64 scripts/build-lib.sh   cross-build
 #   scripts/build-lib.sh --header   also regenerate tract.h (needs cbindgen)
 #
 # TRACT_SRC points at an existing checkout of the pinned commit to reuse its
@@ -13,12 +14,29 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 . "$root/build.env"
 export MACOSX_DEPLOYMENT_TARGET
 
-case "$(uname -s)/$(uname -m)" in
-Linux/x86_64) plat=linux_amd64 target=x86_64-unknown-linux-gnu ;;
-Linux/aarch64 | Linux/arm64) plat=linux_arm64 target=aarch64-unknown-linux-gnu ;;
-Darwin/arm64) plat=darwin_arm64 target=aarch64-apple-darwin ;;
+# PLAT cross-builds another platform's library, given its C cross-compiler
+# (x86_64-w64-mingw32-gcc for windows_amd64); by default, the host's.
+plat=${PLAT:-}
+if [ -z "$plat" ]; then
+	case "$(uname -s)/$(uname -m)" in
+	Linux/x86_64) plat=linux_amd64 ;;
+	Linux/aarch64 | Linux/arm64) plat=linux_arm64 ;;
+	Darwin/arm64) plat=darwin_arm64 ;;
+	MINGW64*/x86_64 | MSYS*/x86_64) plat=windows_amd64 ;;
+	*)
+		echo "no prebuilt library for $(uname -s)/$(uname -m)" >&2
+		exit 1
+		;;
+	esac
+fi
+case $plat in
+linux_amd64) target=x86_64-unknown-linux-gnu ;;
+linux_arm64) target=aarch64-unknown-linux-gnu ;;
+darwin_arm64) target=aarch64-apple-darwin ;;
+# cgo links with MinGW gcc on Windows, hence Rust's GNU target, not MSVC.
+windows_amd64) target=x86_64-pc-windows-gnu ;;
 *)
-	echo "no prebuilt library for $(uname -s)/$(uname -m)" >&2
+	echo "no prebuilt library for $plat" >&2
 	exit 1
 	;;
 esac
@@ -62,6 +80,7 @@ fi
 # refuses in a module's #cgo LDFLAGS inputs. Linking never needs it.
 # rust-objcopy comes with rustup's llvm-tools component.
 objcopy="$("${rustc[@]}" --print sysroot)/lib/rustlib/$("${rustc[@]}" -vV | sed -n 's/^host: //p')/bin/rust-objcopy"
+[ -x "$objcopy" ] || objcopy=$objcopy.exe
 mkdir -p "$root/lib/$plat"
 out="$root/lib/$plat/libtract.a"
 case $plat in

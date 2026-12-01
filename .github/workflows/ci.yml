@@ -24,7 +24,11 @@ jobs:
           - { os: ubuntu-22.04, plat: linux_amd64 }
           - { os: ubuntu-22.04-arm, plat: linux_arm64 }
           - { os: macos-15, plat: darwin_arm64 }
+          - { os: windows-2022, plat: windows_amd64 }
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -33,8 +37,14 @@ jobs:
       - name: Pinned versions
         run: grep -E '^[A-Z_]+=' build.env >> "$GITHUB_ENV"
       - name: Rust
-        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal -c llvm-tools
-      - uses: actions/cache@v4
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal -c llvm-tools ${{ matrix.plat == 'windows_amd64' && '-t x86_64-pc-windows-gnu' || '' }}
+      # cgo, and tract's assembly kernels, build with MinGW gcc on Windows.
+      - name: MinGW gcc
+        if: runner.os == 'Windows'
+        run: |
+          echo 'C:\mingw64\bin' >> "$GITHUB_PATH"
+          /c/mingw64/bin/gcc --version | head -n 1
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -80,6 +90,6 @@ jobs:
       - run: gofmt -l . | tee /dev/stderr | (! read -r)
       - name: Cross-compile
         run: |
-          for t in darwin/amd64 windows/amd64 linux/riscv64 freebsd/amd64; do
+          for t in darwin/amd64 windows/arm64 linux/riscv64 freebsd/amd64; do
             GOOS=${t%/*} GOARCH=${t#*/} go build ./...
           done

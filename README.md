@@ -13,13 +13,17 @@ in: no shared library to install or load at run time, and no Rust toolchain to
 build. That also means a binary signed with Apple's hardened runtime has no
 third-party library for library validation to reject.
 
-| Platform     | Library                        |
-|--------------|--------------------------------|
-| linux/amd64  | `lib/linux_amd64/libtract.a`   |
-| linux/arm64  | `lib/linux_arm64/libtract.a`   |
-| darwin/arm64 | `lib/darwin_arm64/libtract.a`  |
+| Platform      | Library                         |
+|---------------|---------------------------------|
+| linux/amd64   | `lib/linux_amd64/libtract.a`    |
+| linux/arm64   | `lib/linux_arm64/libtract.a`    |
+| darwin/arm64  | `lib/darwin_arm64/libtract.a`   |
+| windows/amd64 | `lib/windows_amd64/libtract.a`  |
 
-Building needs cgo and a C toolchain (on macOS, the Xcode command line tools).
+Building needs cgo and a C toolchain: on macOS the Xcode command line tools, on
+Windows a MinGW-w64 gcc on the `PATH` (from MSYS2 or llvm-mingw, as for any cgo
+package there; the Windows library is built for Rust's GNU target to link with
+it).
 On other platforms, or with `CGO_ENABLED=0`, the package compiles against a stub
 whose every call returns `tract.ErrUnsupported`, so code using it still builds
 everywhere.
@@ -84,8 +88,8 @@ toolchain, and the cbindgen that generates `tract.h`. A release of this
 module states its tract version in its notes, and `tract.Version()` reports it
 at run time.
 
-The library adds about 17 MB to a stripped binary. `go get` downloads all
-three platforms' libraries in one module zip: they are 26 MB (darwin/arm64)
+The library adds about 17 MB to a stripped binary. `go get` downloads every
+platform's library in one module zip: they are 26 MB (darwin/arm64)
 and 46 MB (linux/arm64) uncompressed, and the zip with those two is 20 MB.
 
 ## Building the libraries
