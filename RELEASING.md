@@ -11,7 +11,8 @@ Run the **Release** workflow from `main` with the version to tag, e.g.
    consumer module that gets it through a local `GOPROXY` the way `go get`
    will, plain and vendored (`scripts/check-module.sh`);
 4. tags the commit and creates the GitHub release, with the libraries,
-   `SHA256SUMS` and the notices as assets.
+   `SHA256SUMS` and the notices as assets, and notes from
+   `scripts/release-notes.sh`.
 
 A tag is final: once the Go module proxy has served a version, it serves that
 content forever, so a broken release is fixed with a new version, never by

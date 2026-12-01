@@ -1,0 +1,14 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  # The module itself has no dependencies; the release's module check does.
+  - package-ecosystem: gomod
+    directory: /tools/modcheck
+    schedule:
+      interval: monthly
