@@ -14,6 +14,7 @@ case "$(uname -s)/$(uname -m)" in
 Linux/x86_64) plat=linux_amd64 ;;
 Linux/aarch64 | Linux/arm64) plat=linux_arm64 ;;
 Darwin/arm64) plat=darwin_arm64 ;;
+MINGW64*/x86_64 | MSYS*/x86_64) plat=windows_amd64 ;;
 *)
 	echo "no prebuilt library for $(uname -s)/$(uname -m)" >&2
 	exit 1
