@@ -1,0 +1,4 @@
+# The prebuilt libraries live only in release commits (see RELEASING.md).
+/lib/*/libtract.a
+/lib/THIRD-PARTY-NOTICES.txt
+/.build/

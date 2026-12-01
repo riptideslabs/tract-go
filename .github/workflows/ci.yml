@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Builds libtract.a from the pinned tract commit on each platform and tests
+  # the binding against it.
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, plat: linux_amd64 }
+          - { os: ubuntu-22.04-arm, plat: linux_arm64 }
+          - { os: macos-15, plat: darwin_arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Pinned versions
+        run: grep -E '^[A-Z_]+=' build.env >> "$GITHUB_ENV"
+      - name: Rust
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal -c llvm-tools
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            .build/tract/target
+          key: tract-${{ matrix.plat }}-${{ env.TRACT_COMMIT }}-${{ env.RUST_TOOLCHAIN }}
+      - name: cbindgen
+        if: matrix.plat == 'linux_amd64'
+        run: cargo install cbindgen --locked --version "$CBINDGEN_VERSION"
+      - name: Build libtract.a
+        run: scripts/build-lib.sh ${{ matrix.plat == 'linux_amd64' && '--header' || '' }}
+      - name: tract.h matches the pinned tract
+        if: matrix.plat == 'linux_amd64'
+        run: git diff --exit-code tract.h
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - name: Stub, cgo disabled
+        run: CGO_ENABLED=0 go test -count=1 ./...
+      - name: Oldest supported Go (go.mod)
+        if: matrix.plat == 'linux_amd64'
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test with the oldest supported Go
+        if: matrix.plat == 'linux_amd64'
+        run: go version && go test -count=1 ./...
+
+  # Platforms without a library compile against the stub.
+  stub:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - run: gofmt -l . | tee /dev/stderr | (! read -r)
+      - name: Cross-compile
+        run: |
+          for t in darwin/amd64 windows/amd64 linux/riscv64 freebsd/amd64; do
+            GOOS=${t%/*} GOARCH=${t#*/} go build ./...
+          done

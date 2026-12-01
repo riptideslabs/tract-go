@@ -1,0 +1,21 @@
+Third-party notices for the prebuilt libtract.a libraries
+
+Each lib/<platform>/libtract.a is tract's C API (the tract-ffi crate of
+https://github.com/sonos/tract), built with the Rust standard library
+(MIT OR Apache-2.0). It contains the following crates, under these licenses.
+
+{{#each overview}}
+  {{name}}: {{count}} crate(s)
+{{/each}}
+{{#each licenses}}
+
+================================================================================
+{{{name}}}
+
+Used by:
+{{#each used_by}}
+  {{crate.name}} {{crate.version}}{{#if crate.repository}} ({{crate.repository}}){{/if}}
+{{/each}}
+
+{{{text}}}
+{{/each}}

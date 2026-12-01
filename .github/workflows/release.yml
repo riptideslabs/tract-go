@@ -1,0 +1,199 @@
+name: Release
+
+# Tags a module version whose commit carries the prebuilt libraries. main never
+# holds them: the release commit is a child of main reachable only from its tag.
+# See RELEASING.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Module version to tag, e.g. v0.1.0
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: From main, a new semver tag
+        env:
+          REF: ${{ github.ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$REF" = refs/heads/main ] || { echo "::error::release from main, not $REF"; exit 1; }
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::$VERSION is not a semver tag"; exit 1; }
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" >/dev/null 2>&1; then
+            echo "::error::$VERSION exists"; exit 1
+          fi
+
+  libs:
+    needs: check
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-22.04, plat: linux_amd64 }
+          - { os: ubuntu-22.04-arm, plat: linux_arm64 }
+          - { os: macos-15, plat: darwin_arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Pinned versions
+        run: grep -E '^[A-Z_]+=' build.env >> "$GITHUB_ENV"
+      - name: Rust
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal -c llvm-tools
+      # No cache: release libraries build from a clean tree.
+      - name: Build libtract.a
+        run: scripts/build-lib.sh
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: lib/${{ matrix.plat }}/libtract.a
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lib-${{ matrix.plat }}
+          path: lib/${{ matrix.plat }}/libtract.a
+          if-no-files-found: error
+
+  assemble:
+    needs: libs
+    runs-on: ubuntu-22.04
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Pinned versions
+        run: grep -E '^[A-Z_]+=' build.env >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: lib-*
+          path: dist
+      - name: Place the libraries
+        run: |
+          for d in dist/lib-*; do
+            plat=${d#dist/lib-}
+            cp "$d/libtract.a" "lib/$plat/libtract.a"
+            size=$(wc -c <"lib/$plat/libtract.a")
+            # GitHub refuses files over 100 MB in a push.
+            [ "$size" -lt 100000000 ] || { echo "::error::lib/$plat/libtract.a is $size bytes"; exit 1; }
+          done
+      - name: Third-party notices
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          cargo install cargo-about --locked --features cli --version "$CARGO_ABOUT_VERSION"
+          scripts/notices.sh
+      - name: Release commit
+        id: commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f lib/*/libtract.a lib/THIRD-PARTY-NOTICES.txt
+          git commit -q -m "Release $VERSION: prebuilt libtract.a for tract $(sed -n 's/^TRACT_TAG=//p' build.env)"
+          git branch release
+          git bundle create release.bundle refs/heads/release
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-bundle
+          path: release.bundle
+          if-no-files-found: error
+
+  # Tests the exact commit to be tagged, with Go alone: no Rust on these runners.
+  test:
+    needs: assemble
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-bundle
+      - name: Check out the release commit
+        env:
+          COMMIT: ${{ needs.assemble.outputs.commit }}
+        run: |
+          git fetch -q release.bundle refs/heads/release
+          git checkout -q --detach "$COMMIT"
+          [ "$(git rev-parse HEAD)" = "$COMMIT" ]
+          rm release.bundle
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - name: No Rust needed
+        run: |
+          for t in cargo rustc rustup; do command -v "$t" >/dev/null && sudo mv "$(command -v "$t")" "$(command -v "$t").hidden" || true; done
+          ! command -v cargo
+      - run: go test -race -count=1 ./...
+      - name: A consumer module gets it through a GOPROXY, plain and vendored
+        run: scripts/check-module.sh "$VERSION" "${{ needs.assemble.outputs.commit }}"
+
+  publish:
+    needs: [assemble, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-bundle
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: lib-*
+          path: dist
+      - name: Release assets
+        env:
+          COMMIT: ${{ needs.assemble.outputs.commit }}
+        run: |
+          git fetch -q release.bundle refs/heads/release
+          [ "$(git rev-parse FETCH_HEAD)" = "$COMMIT" ]
+          mkdir assets
+          for d in dist/lib-*; do cp "$d/libtract.a" "assets/libtract_${d#dist/lib-}.a"; done
+          git show "$COMMIT:lib/THIRD-PARTY-NOTICES.txt" > assets/THIRD-PARTY-NOTICES.txt
+          (cd assets && sha256sum * > SHA256SUMS)
+      # Re-runnable: a tag already on the release commit is left as it is.
+      - name: Tag the release commit
+        env:
+          COMMIT: ${{ needs.assemble.outputs.commit }}
+        run: |
+          remote=$(git ls-remote origin "refs/tags/$VERSION^{}" | cut -f1)
+          if [ -n "$remote" ]; then
+            [ "$remote" = "$COMMIT" ] || { echo "::error::$VERSION exists on $remote"; exit 1; }
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$VERSION" -m "$VERSION" "$COMMIT"
+          git push origin "refs/tags/$VERSION"
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . ./build.env
+          gh release view "$VERSION" >/dev/null 2>&1 && exit 0
+          gh release create "$VERSION" assets/* --verify-tag --title "$VERSION" \
+            --notes "go.riptides.io/tract $VERSION, with tract $TRACT_TAG ($TRACT_COMMIT) built by Rust $RUST_TOOLCHAIN for linux/amd64, linux/arm64 and darwin/arm64. The libraries are also inside the module; verify one with \`gh attestation verify libtract_<platform>.a --owner riptideslabs\`."

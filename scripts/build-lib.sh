@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Builds lib/<goos>_<goarch>/libtract.a for this host from the tract commit
+# pinned in build.env. CI and the release run it on each platform.
+#
+#   scripts/build-lib.sh            build for the host
+#   scripts/build-lib.sh --header   also regenerate tract.h (needs cbindgen)
+#
+# TRACT_SRC points at an existing checkout of the pinned commit to reuse its
+# build cache; otherwise it is fetched into .build/tract.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+. "$root/build.env"
+export MACOSX_DEPLOYMENT_TARGET
+
+case "$(uname -s)/$(uname -m)" in
+Linux/x86_64) plat=linux_amd64 target=x86_64-unknown-linux-gnu ;;
+Linux/aarch64 | Linux/arm64) plat=linux_arm64 target=aarch64-unknown-linux-gnu ;;
+Darwin/arm64) plat=darwin_arm64 target=aarch64-apple-darwin ;;
+*)
+	echo "no prebuilt library for $(uname -s)/$(uname -m)" >&2
+	exit 1
+	;;
+esac
+
+src=$("$root/scripts/fetch-tract.sh")
+
+cargo=(cargo)
+rustc=(rustc)
+if command -v rustup >/dev/null; then
+	cargo=(rustup run "$RUST_TOOLCHAIN" cargo)
+	rustc=(rustup run "$RUST_TOOLCHAIN" rustc)
+fi
+have=$("${rustc[@]}" --version | awk '{print $2}')
+if [ "$have" != "$RUST_TOOLCHAIN" ]; then
+	echo "warning: rustc $have, the release builds with $RUST_TOOLCHAIN" >&2
+fi
+
+# rustc prints the native libraries only when it links, so make it link.
+touch "$src/api/ffi/src/lib.rs"
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+(
+	cd "$src"
+	"${cargo[@]}" rustc --locked -p tract-ffi --release --no-default-features \
+		--target "$target" --crate-type staticlib \
+		--config 'profile.release.lto=true' \
+		--config 'profile.release.codegen-units=1' \
+		--config 'profile.release.panic="abort"' \
+		--config 'profile.release.strip="debuginfo"' \
+		-- --print native-static-libs
+) 2>&1 | tee "$log" >&2
+
+native=$(sed -n 's/.*native-static-libs: //p' "$log" | tail -n 1 | sed 's/ -lSystem / /')
+linked=$(sed -n "s|^// #cgo LDFLAGS: .*libtract.a ||p" "$root/link_$plat.go")
+if [ "$native" != "$linked" ]; then
+	echo "link_$plat.go links '$linked', rustc asks for '$native'" >&2
+	exit 1
+fi
+
+# The Rust standard library's objects carry LLVM bitcode, which cmd/go
+# refuses in a module's #cgo LDFLAGS inputs. Linking never needs it.
+# rust-objcopy comes with rustup's llvm-tools component.
+objcopy="$("${rustc[@]}" --print sysroot)/lib/rustlib/$("${rustc[@]}" -vV | sed -n 's/^host: //p')/bin/rust-objcopy"
+mkdir -p "$root/lib/$plat"
+out="$root/lib/$plat/libtract.a"
+case $plat in
+darwin_*) sections=(__LLVM,__bitcode __LLVM,__cmdline) ;;
+*) sections=(.llvmbc .llvmcmd) ;;
+esac
+"$objcopy" "${sections[@]/#/--remove-section=}" "$src/target/$target/release/libtract.a" "$out"
+echo "lib/$plat/libtract.a ($(wc -c <"$out" | tr -d ' ') bytes)" >&2
+
+if [ "${1:-}" = --header ]; then
+	have=$(cbindgen --version | awk '{print $2}')
+	if [ "$have" != "$CBINDGEN_VERSION" ]; then
+		echo "cbindgen $have, build.env pins $CBINDGEN_VERSION" >&2
+		exit 1
+	fi
+	(cd "$src/api/ffi" && cbindgen -q -l c -o "$root/tract.h")
+fi
