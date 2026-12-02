@@ -55,7 +55,15 @@ contain.
 EOF
 
 if [ -n "${REPO:-}" ]; then
-	if changes=$(gh api "repos/${REPO}/releases/generate-notes" -f tag_name="${version}" --jq .body 2>/dev/null); then
+	# The release tags sit off main, so GitHub finds no base by itself: name the
+	# latest release before this one, a prerelease only for a prerelease.
+	pre=false
+	case $version in *-*) pre=true ;; esac
+	previous=$(gh release list -R "$REPO" --exclude-drafts --limit 50 --json tagName,isPrerelease \
+		--jq "[.[] | select(.tagName != \"$version\") | select($pre or (.isPrerelease | not))][0].tagName // empty")
+	base=()
+	[ -z "$previous" ] || base=(-f previous_tag_name="$previous")
+	if changes=$(gh api "repos/${REPO}/releases/generate-notes" -f tag_name="${version}" "${base[@]}" --jq .body 2>/dev/null); then
 		printf '\n%s\n' "$changes"
 	else
 		echo "warning: no generated list of changes for ${version}" >&2
