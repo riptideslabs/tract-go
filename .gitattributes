@@ -1,0 +1,5 @@
+# LF everywhere, Windows checkouts included: bash sources build.env and runs
+# the scripts, and TestVersion reads build.env.
+* text=auto eol=lf
+*.a binary
+*.onnx binary
