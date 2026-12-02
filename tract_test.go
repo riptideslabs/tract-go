@@ -66,7 +66,7 @@ func TestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`(?m)^TRACT_TAG=v(\S+)$`).FindSubmatch(env)
+	m := regexp.MustCompile(`(?m)^TRACT_TAG=v(\S+)\r?$`).FindSubmatch(env)
 	if m == nil {
 		t.Fatal("build.env has no TRACT_TAG")
 	}
