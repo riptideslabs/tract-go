@@ -97,10 +97,5 @@ esac
 echo "lib/$plat/libtract.a ($(wc -c <"$out" | tr -d ' ') bytes)" >&2
 
 if [ "${1:-}" = --header ]; then
-	have=$(cbindgen --version | awk '{print $2}')
-	if [ "$have" != "$CBINDGEN_VERSION" ]; then
-		echo "cbindgen $have, build.env pins $CBINDGEN_VERSION" >&2
-		exit 1
-	fi
-	(cd "$src/api/ffi" && cbindgen -q -l c -o "$root/tract.h")
+	"$root/scripts/gen-header.sh"
 fi

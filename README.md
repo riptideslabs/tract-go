@@ -87,10 +87,11 @@ documentation for the rest.
 
 ## Versions
 
-`build.env` pins what the libraries are built from: the tract commit, the Rust
-toolchain, and the cbindgen that generates `tract.h`. A release of this
-module states its tract version in its notes, and `tract.Version()` reports it
-at run time.
+A release is numbered after the tract line it carries: `v0.23.N` links tract
+0.23.x, `v0.24.N` tract 0.24.x, and the patch number is this module's own.
+`build.env` pins the exact tract commit, the Rust toolchain and the cbindgen
+that generates `tract.h`; a release names its tract version in its notes, and
+`tract.Version()` reports it at run time. See [RELEASING.md](RELEASING.md).
 
 The library adds about 17 MB to a stripped binary. `go get` downloads every
 platform's library in one module zip: they are 26 MB (darwin/arm64)
