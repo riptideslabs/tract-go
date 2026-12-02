@@ -1,7 +1,10 @@
 name: New tract release
 
-# Opens an issue when sonos/tract publishes a release newer than the one
-# build.env pins. RELEASING.md says how to update.
+# When sonos/tract publishes a release newer than the one build.env pins,
+# pushes a branch that moves the pin and regenerates tract.h, runs CI on it, and
+# opens an issue linking to the pull request to open for it (the organization
+# does not let Actions open pull requests). RELEASING.md says what to check
+# before merging and which version to release.
 
 on:
   schedule:
@@ -9,28 +12,74 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   issues: write
+  actions: write
 
 jobs:
-  check:
+  update:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Compare with build.env
+      - name: Pinned versions
+        run: grep -E '^[A-Z_]+=' build.env | grep -v '^MACOSX_DEPLOYMENT_TARGET=' >> "$GITHUB_ENV"
+      - name: Newer tract release
+        id: latest
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          pinned=$(sed -n 's/^TRACT_TAG=//p' build.env)
           latest=$(gh release view -R sonos/tract --json tagName --jq .tagName)
-          echo "pinned $pinned, latest $latest"
-          newest=$(printf '%s\n%s\n' "${pinned#v}" "${latest#v}" | sort -V | tail -n 1)
-          [ "$newest" != "${pinned#v}" ] || exit 0
-          title="tract $latest is out"
-          if [ -n "$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[].number')" ]; then
-            echo "an issue is open already"
+          echo "pinned $TRACT_TAG, latest $latest"
+          newest=$(printf '%s\n%s\n' "${TRACT_TAG#v}" "${latest#v}" | sort -V | tail -n 1)
+          if [ "$newest" = "${TRACT_TAG#v}" ]; then
             exit 0
           fi
-          gh issue create --title "$title" --body "build.env pins tract $pinned; [$latest](https://github.com/sonos/tract/releases/tag/$latest) is the latest release. See RELEASING.md for updating."
+          branch="tract-update/$latest"
+          if [ -n "$(git ls-remote origin "refs/heads/$branch")" ]; then
+            echo "$branch exists already"
+            exit 0
+          fi
+          echo "tag=$latest" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+      - name: Rust and cbindgen
+        if: steps.latest.outputs.tag
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          cargo install cbindgen --locked --version "$CBINDGEN_VERSION"
+      - name: Branch and issue
+        if: steps.latest.outputs.tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.latest.outputs.tag }}
+          BRANCH: ${{ steps.latest.outputs.branch }}
+        run: |
+          scripts/update-tract.sh "$TAG"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -q -am "Update tract to $TAG"
+          git push -q origin "$BRANCH"
+
+          line=$(echo "$TAG" | sed -E 's/^v([0-9]+\.[0-9]+)\..*/\1/')
+          current=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          if [[ "${current#v}" == "$line".* ]]; then
+            patch=${current#v$line.}
+            next="v$line.$((${patch%%-*} + 1))"
+          else
+            next="v$line.0"
+          fi
+          if git diff --quiet HEAD~1 -- tract.h; then
+            api="tract.h is unchanged: tract's C API did not change."
+          else
+            api="tract.h changed: wrap new functions worth exposing, and fix the binding for any changed or removed one."
+          fi
+          {
+            echo "Moves build.env from tract $TRACT_TAG to [$TAG](https://github.com/sonos/tract/releases/tag/$TAG) and regenerates tract.h. $api"
+            echo
+            echo "CI rebuilds the libraries on every platform. It fails if tract needs a newer Rust (bump RUST_TOOLCHAIN) or other native libraries (build-lib.sh names the link_*.go to update). Once merged, run the Release workflow with $next (RELEASING.md)."
+          } > "$RUNNER_TEMP/body.md"
+          # A push with this token does not start CI by itself.
+          gh workflow run ci.yml --ref "$BRANCH"
+          compare="https://github.com/$GITHUB_REPOSITORY/compare/main...$BRANCH?expand=1"
+          { echo "[Open the pull request for $BRANCH]($compare); CI runs on the branch."; echo; cat "$RUNNER_TEMP/body.md"; } > "$RUNNER_TEMP/issue.md"
+          gh issue create --title "Update tract to $TAG" --body-file "$RUNNER_TEMP/issue.md"

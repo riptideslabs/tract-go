@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -59,9 +60,18 @@ func runLinear(t testing.TB, r *tract.Runnable, x []float32, rows int) []float32
 	return y
 }
 
+// TestVersion checks the linked library is the tract build.env pins.
 func TestVersion(t *testing.T) {
-	if v := tract.Version(); v != "0.23.11" {
-		t.Fatalf("Version() = %q", v)
+	env, err := os.ReadFile("build.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^TRACT_TAG=v(\S+)\r?$`).FindSubmatch(env)
+	if m == nil {
+		t.Fatal("build.env has no TRACT_TAG")
+	}
+	if v := tract.Version(); v != string(m[1]) {
+		t.Fatalf("Version() = %q, build.env pins %s", v, m[1])
 	}
 }
 
