@@ -2,9 +2,9 @@ name: New tract release
 
 # When sonos/tract publishes a release newer than the one build.env pins,
 # pushes a branch that moves the pin and regenerates tract.h, runs CI on it, and
-# opens a pull request (or, if Actions may not open one here, an issue linking
-# to it). RELEASING.md says what to check before merging and which version to
-# release.
+# opens an issue linking to the pull request to open for it (the organization
+# does not let Actions open pull requests). RELEASING.md says what to check
+# before merging and which version to release.
 
 on:
   schedule:
@@ -13,7 +13,6 @@ on:
 
 permissions:
   contents: write
-  pull-requests: write
   issues: write
   actions: write
 
@@ -47,7 +46,7 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           cargo install cbindgen --locked --version "$CBINDGEN_VERSION"
-      - name: Pull request
+      - name: Branch and issue
         if: steps.latest.outputs.tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -81,8 +80,6 @@ jobs:
           } > "$RUNNER_TEMP/body.md"
           # A push with this token does not start CI by itself.
           gh workflow run ci.yml --ref "$BRANCH"
-          if ! gh pr create --base main --head "$BRANCH" --title "Update tract to $TAG" --body-file "$RUNNER_TEMP/body.md"; then
-            compare="https://github.com/$GITHUB_REPOSITORY/compare/main...$BRANCH?expand=1"
-            { echo "Actions may not open pull requests in this repository: [open the one for $BRANCH]($compare)."; echo; cat "$RUNNER_TEMP/body.md"; } > "$RUNNER_TEMP/issue.md"
-            gh issue create --title "Update tract to $TAG" --body-file "$RUNNER_TEMP/issue.md"
-          fi
+          compare="https://github.com/$GITHUB_REPOSITORY/compare/main...$BRANCH?expand=1"
+          { echo "[Open the pull request for $BRANCH]($compare); CI runs on the branch."; echo; cat "$RUNNER_TEMP/body.md"; } > "$RUNNER_TEMP/issue.md"
+          gh issue create --title "Update tract to $TAG" --body-file "$RUNNER_TEMP/issue.md"
